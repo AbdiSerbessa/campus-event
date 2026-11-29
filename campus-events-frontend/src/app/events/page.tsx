@@ -1,17 +1,47 @@
 import { Suspense } from "react";
+import { cookies } from "next/headers";
 import type { EventQuery, PaginatedEvents } from "@/types/event";
-import { getErrorMessage, getEvents } from "@/services/eventService";
+import {
+  getErrorMessage,
+  getEvents,
+  type ServerActor,
+} from "@/services/eventService";
 import ErrorMessage from "@/components/ErrorMessage";
 import EventFilters from "@/components/EventFilters";
 import EventsExplorer from "@/components/EventsExplorer";
 import Pagination from "@/components/Pagination";
+
+async function getServerActor(): Promise<ServerActor | undefined> {
+  const cookieStore = await cookies();
+  const raw = cookieStore.get("campus_actor")?.value;
+  if (!raw) return undefined;
+
+  try {
+    const parsed = JSON.parse(decodeURIComponent(raw)) as Partial<ServerActor>;
+    if (
+      typeof parsed.userId === "string" &&
+      (parsed.role === "student" ||
+        parsed.role === "organizer" ||
+        parsed.role === "admin")
+    ) {
+      return { userId: parsed.userId, role: parsed.role };
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 const first = (value: string | string[] | undefined) =>
   Array.isArray(value) ? value[0] : value;
 
-export default async function EventsPage({ searchParams }: { searchParams: SearchParams }) {
+export default async function EventsPage({
+  searchParams,
+}: {
+  searchParams: SearchParams;
+}) {
   const sp = await searchParams;
 
   const filterParams = {
@@ -28,7 +58,8 @@ export default async function EventsPage({ searchParams }: { searchParams: Searc
   let error: string | null = null;
 
   try {
-    data = await getEvents(query);
+    const actor = await getServerActor();
+    data = await getEvents(query, actor);
   } catch (e) {
     error = getErrorMessage(e);
   }
@@ -42,7 +73,10 @@ export default async function EventsPage({ searchParams }: { searchParams: Searc
       </Suspense>
 
       {error || !data ? (
-        <ErrorMessage title="Events are unavailable" message={error ?? "No data was returned."} />
+        <ErrorMessage
+          title="Events are unavailable"
+          message={error ?? "No data was returned."}
+        />
       ) : (
         <>
           <EventsExplorer events={data.items} />

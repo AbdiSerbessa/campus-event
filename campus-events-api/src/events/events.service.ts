@@ -1,19 +1,25 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
 import { CreateEventDto } from "./dto/create-event.dto";
 import { FindEventsQueryDto } from "./dto/find-events-query.dto";
 import {
   CampusEvent,
   EventSession,
   PaginatedEventsResult,
+  UserRole,
 } from "./entities/event.entity";
 import { CreateSessionDto } from "./dto/create-session.dto";
-import { BadRequestException } from "@nestjs/common";
 
 @Injectable()
 export class EventsService {
   private readonly seedEvents: CampusEvent[] = [
     {
       id: "evt-101",
+      ownerId: "org-1",
       title: "Intro to Cloud Computing",
       description:
         "A beginner-friendly campus workshop covering containers, cloud fundamentals, and deployment.",
@@ -24,6 +30,7 @@ export class EventsService {
     },
     {
       id: "evt-102",
+      ownerId: "org-1",
       title: "Full-Stack TypeScript & NestJS Bootcamp",
       description:
         "Hands-on session building modular backends and connecting modern web frontends.",
@@ -34,6 +41,7 @@ export class EventsService {
     },
     {
       id: "evt-103",
+      ownerId: "org-2",
       title: "Tech Career & Internship Fair",
       description:
         "Meet engineering leads, review portfolios, and explore student internships.",
@@ -44,6 +52,7 @@ export class EventsService {
     },
     {
       id: "evt-104",
+      ownerId: "admin-1",
       title: "Cybersecurity & Network Defense Seminar",
       description:
         "Practical talk on application security, JWT token hygiene, and incident response.",
@@ -54,6 +63,7 @@ export class EventsService {
     },
     {
       id: "evt-105",
+      ownerId: "org-1",
       title: "Spring Hackathon & Innovation Showcase",
       description:
         "Draft planning event for 24-hour student teams building campus solutions.",
@@ -102,6 +112,7 @@ export class EventsService {
   private readonly eventsStore = new Map<string, CampusEvent>();
   private readonly sessionsStore = new Map<string, EventSession>();
   private nextEventCounter = 106;
+  private nextSessionCounter = 205;
 
   constructor() {
     for (const evt of this.seedEvents) {
@@ -112,11 +123,63 @@ export class EventsService {
     }
   }
 
-  findAll(query: FindEventsQueryDto): PaginatedEventsResult {
-    const allEvents = Array.from(this.eventsStore.values());
+  private canViewEvent(
+    event: CampusEvent,
+    role: UserRole = "student",
+    userId?: string,
+  ): boolean {
+    if (role === "admin") {
+      return true;
+    }
+    if (event.isPublished) {
+      return true;
+    }
+    if (role === "organizer" && userId && event.ownerId === userId) {
+      return true;
+    }
+    return false;
+  }
 
+  private assertCanManageEvent(
+    event: CampusEvent,
+    role: UserRole,
+    actorId: string,
+  ): void {
+    if (role === "admin") {
+      return;
+    }
+    if (role === "organizer" && event.ownerId === actorId) {
+      return;
+    }
+    throw new ForbiddenException(
+      "You do not have permission to manage this event",
+    );
+  }
+
+  findAll(
+    query: FindEventsQueryDto,
+    role: UserRole = "student",
+    userId?: string,
+  ): PaginatedEventsResult {
+    const visibleEvents = Array.from(this.eventsStore.values()).filter((event) =>
+      this.canViewEvent(event, role, userId),
+    );
+
+
+
+
+    const rawIsPublished: unknown = query.isPublished;
+const isPublishedFilter =
+  typeof rawIsPublished === "boolean"
+    ? rawIsPublished
+    : rawIsPublished === "true"
+      ? true
+      : rawIsPublished === "false"
+        ? false
+        : undefined;
+        
     // 1. Filter by category, location, isPublished, and optional search/date range
-    const filtered = allEvents.filter((event) => {
+    const filtered = visibleEvents.filter((event) => {
       if (query.category && query.category.trim() !== "") {
         if (
           event.category.toLowerCase() !== query.category.trim().toLowerCase()
@@ -135,11 +198,11 @@ export class EventsService {
         }
       }
 
-      if (typeof query.isPublished === "boolean") {
-        if (event.isPublished !== query.isPublished) {
-          return false;
-        }
-      }
+      if (typeof isPublishedFilter === "boolean") {
+  if (event.isPublished !== isPublishedFilter) {
+    return false;
+  }
+}
 
       if (query.search && query.search.trim() !== "") {
         const needle = query.search.trim().toLowerCase();
@@ -149,13 +212,17 @@ export class EventsService {
       }
 
       if (query.dateFrom) {
-        if (new Date(event.eventDate).getTime() < new Date(query.dateFrom).getTime()) {
+        if (
+          new Date(event.eventDate).getTime() < new Date(query.dateFrom).getTime()
+        ) {
           return false;
         }
       }
 
       if (query.dateTo) {
-        if (new Date(event.eventDate).getTime() > new Date(query.dateTo).getTime()) {
+        if (
+          new Date(event.eventDate).getTime() > new Date(query.dateTo).getTime()
+        ) {
           return false;
         }
       }
@@ -195,16 +262,23 @@ export class EventsService {
     };
   }
 
-  findUpcoming(): CampusEvent[] {
+  findUpcoming(
+    role: UserRole = "student",
+    userId?: string,
+  ): CampusEvent[] {
     const startOfToday = new Date();
     startOfToday.setUTCHours(0, 0, 0, 0);
     const threshold = startOfToday.getTime();
 
     return [...Array.from(this.eventsStore.values())]
-      .filter((event) => new Date(event.eventDate).getTime() >= threshold)
+      .filter(
+        (event) =>
+          this.canViewEvent(event, role, userId) &&
+          new Date(event.eventDate).getTime() >= threshold,
+      )
       .sort(
         (a, b) =>
-          new Date(a.eventDate).getTime() - new Date(b.eventDate).getTime()
+          new Date(a.eventDate).getTime() - new Date(b.eventDate).getTime(),
       );
   }
 
@@ -213,40 +287,57 @@ export class EventsService {
       .filter((event) => event.isPublished)
       .sort(
         (a, b) =>
-          new Date(a.eventDate).getTime() - new Date(b.eventDate).getTime()
+          new Date(a.eventDate).getTime() - new Date(b.eventDate).getTime(),
       );
   }
 
-  findOne(id: string): CampusEvent {
+  findOne(
+    id: string,
+    role: UserRole = "student",
+    userId?: string,
+  ): CampusEvent {
     const event = this.eventsStore.get(id);
     if (!event) {
       throw new NotFoundException(`Event with id "${id}" not found`);
     }
+    if (!this.canViewEvent(event, role, userId)) {
+      throw new ForbiddenException("You do not have access to this event");
+    }
     return event;
   }
 
-  findSessionsByEventId(eventId: string): EventSession[] {
-    this.findOne(eventId);
+  findSessionsByEventId(
+    eventId: string,
+    role: UserRole = "student",
+    userId?: string,
+  ): EventSession[] {
+    this.findOne(eventId, role, userId);
     return Array.from(this.sessionsStore.values()).filter(
-      (session) => session.eventId === eventId
+      (session) => session.eventId === eventId,
     );
   }
 
-  findOneSession(eventId: string, sessionId: string): EventSession {
-    this.findOne(eventId);
+  findOneSession(
+    eventId: string,
+    sessionId: string,
+    role: UserRole = "student",
+    userId?: string,
+  ): EventSession {
+    this.findOne(eventId, role, userId);
     const session = this.sessionsStore.get(sessionId);
     if (!session || session.eventId !== eventId) {
       throw new NotFoundException(
-        `Session "${sessionId}" not found for event "${eventId}"`
+        `Session "${sessionId}" not found for event "${eventId}"`,
       );
     }
     return session;
   }
 
-  create(dto: CreateEventDto): CampusEvent {
+  create(dto: CreateEventDto, ownerId = "org-1"): CampusEvent {
     const id = `evt-${this.nextEventCounter++}`;
     const newEvent: CampusEvent = {
       id,
+      ownerId,
       title: dto.title,
       description: dto.description,
       location: dto.location,
@@ -259,11 +350,18 @@ export class EventsService {
     return newEvent;
   }
 
-  private nextSessionCounter = 205;
+  createSession(
+    eventId: string,
+    dto: CreateSessionDto,
+    role: UserRole = "admin",
+    actorId = "admin-1",
+  ): EventSession {
+    const event = this.eventsStore.get(eventId);
+    if (!event) {
+      throw new NotFoundException(`Event with id "${eventId}" not found`);
+    }
 
-createSession(eventId: string, dto: CreateSessionDto): EventSession {
-    // Ensures the parent event exists (throws 404 if not)
-    this.findOne(eventId);
+    this.assertCanManageEvent(event, role, actorId);
 
     const startDate = new Date(dto.startsAt);
     const endDate = new Date(dto.endsAt);
@@ -289,5 +387,4 @@ createSession(eventId: string, dto: CreateSessionDto): EventSession {
     this.sessionsStore.set(id, newSession);
     return newSession;
   }
-
 }

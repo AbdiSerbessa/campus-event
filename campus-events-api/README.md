@@ -1,122 +1,124 @@
-# Campus Events API (NestJS)
+# Campus Events API (NestJS + TypeScript)
 
-A RESTful backend API built with NestJS and TypeScript for managing campus events and event sessions, using in-memory data storage, DTO validation, and custom request lifecycle components.
+Backend REST API for the Campus Fair / Campus Events application. Built with NestJS and TypeScript, it provides event discovery, session browsing, filtering, sorting, pagination, request lifecycle instrumentation, and role-based + resource-level ownership authorization.
 
 ---
 
-## 1. Installation & Run Instructions
+## Project Structure
 
-### Prerequisites
-- **Node.js** (v18+ recommended)
-- **npm**
-
-### Setup
-```bash
-cd campus-events-api
-npm install
+```text
+campus-events-api/
+├── src/
+│   ├── common/
+│   │   ├── api-key.guard.ts         # Validates x-api-key header (401 Unauthorized)
+│   │   ├── logger.middleware.ts     # Logs incoming HTTP method & URL
+│   │   └── timing.interceptor.ts    # Logs handler execution duration (ms)
+│   ├── events/
+│   │   ├── dto/
+│   │   │   ├── create-event.dto.ts
+│   │   │   ├── create-session.dto.ts
+│   │   │   └── find-events-query.dto.ts
+│   │   ├── entities/
+│   │   │   └── event.entity.ts
+│   │   ├── events.controller.ts     # Route handlers, role parsing & guards
+│   │   ├── events.module.ts
+│   │   └── events.service.ts        # In-memory storage, filtering, sorting, pagination & ownership policies
+│   ├── app.module.ts
+│   └── main.ts                      # Global /api prefix, CORS & global ValidationPipe
+├── requests.http                    # End-to-end HTTP test suite (REST Client)
+├── package.json
+└── README.md
 ```
 
-### Run the Server
-```bash
-# Development mode (watch mode)
-npm run start:dev
+---
 
-# Production build & run
-npm run build
-npm run start:prod
-```
+## Installation & Running Locally
 
-The API runs at **`http://localhost:3000/api`** (global `/api` prefix enabled in `src/main.ts`).
+1. **Install dependencies:**
+   ```bash
+   npm install
+   ```
 
-### Optional API Key Protection
-To enforce API key authentication on protected `POST` routes (`POST /api/events`), set `CLASSROOM_API_KEY` before starting the server:
-```bash
-# Git Bash / macOS / Linux
-CLASSROOM_API_KEY=campus-secret npm run start:dev
+2. **Environment configuration (optional `.env`):**
+   ```env
+   PORT=3000
+   CLASSROOM_API_KEY=campus-secret
+   ```
+   *(If `CLASSROOM_API_KEY` is omitted, `ApiKeyGuard` defaults to `campus-secret`.)*
 
-# Windows PowerShell
-$env:CLASSROOM_API_KEY="campus-secret"; npm run start:dev
-```
-If `CLASSROOM_API_KEY` is unset, `ApiKeyGuard` allows `POST` requests without requiring an `x-api-key` header.
+3. **Start the development server:**
+   ```bash
+   npm run start:dev
+   ```
+   The API listens on `http://localhost:3000/api`.
 
 ---
 
-## 2. In-Memory Data Storage
+## Roles & Resource-Level Authorization
 
-- Data is stored in memory inside `EventsService` (`src/events/events.service.ts`) using seeded arrays/maps of **Events** and nested **Sessions**.
-- No external database is required to run or test the API.
-- Because storage is in-memory, any newly created events or sessions persist while the server is running and reset to the initial seed dataset whenever the server restarts.
+The API enforces both **role-based access control (RBAC)** and **resource-level ownership (`ownerId`)** using request identity headers (`x-user-id` and `x-user-role`):
 
----
+| Role | Visibility (`GET`) | Create Events (`POST /events`) | Manage Sessions (`POST /events/:id/sessions`) |
+| :--- | :--- | :--- | :--- |
+| **`student`** *(default)* | Published events (`isPublished: true`) and their sessions only (`403` on drafts) | `403 Forbidden` | `403 Forbidden` |
+| **`organizer`** | Published events + **own** unpublished drafts (`event.ownerId === x-user-id`) | `201 Created` (`ownerId` assigned to `x-user-id`) | `201 Created` **only if** `event.ownerId === x-user-id`; otherwise `403 Forbidden` |
+| **`admin`** | **All** events (published and unpublished drafts) | `201 Created` | `201 Created` on **any** event regardless of `ownerId` |
 
-## 3. API Routes
-
-Base URL: `http://localhost:3000/api`
-
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/events` | List events (supports query filters: `category`, `isPublished`, `sortBy`, `order`, `page`, `limit`) |
-| `GET` | `/events/upcoming` | List upcoming published events |
-| `GET` | `/events/example` | Demo route testing `ParseIntPipe` on `?page=` |
-| `GET` | `/events/:id` | Get a single event by ID (`404` if not found) |
-| `GET` | `/events/:id/sessions` | List all sessions for a specific event |
-| `GET` | `/events/:id/sessions/:sessionId` | Get a specific session under an event |
-| `POST` | `/events` | Create a new event (protected by `ApiKeyGuard` & validated by `ValidationPipe`) |
-| `POST` | `/events/:id/sessions` | Create a new session under an event |
+### Seeded Accounts & Ownership Mapping
+* `evt-101` (*Intro to Cloud Computing*, published) — owned by `org-1`
+* `evt-102` (*Full-Stack TypeScript & NestJS Bootcamp*, published) — owned by `org-1`
+* `evt-103` (*Tech Career & Internship Fair*, published) — owned by `org-2`
+* `evt-104` (*Cybersecurity & Network Defense Seminar*, published) — owned by `admin-1`
+* `evt-105` (*Spring Hackathon & Innovation Showcase*, unpublished draft) — owned by `org-1`
 
 ---
 
-## 4. Request Lifecycle
+## API Endpoints
 
-Every incoming request flows through NestJS's execution pipeline in this order:
+| Method | Endpoint | Access / Guards | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/events` | Public / Role-filtered | List visible events with filtering, sorting, and pagination. Sets `X-Total-Count` response header. |
+| `GET` | `/api/events/upcoming` | Public / Role-filtered | Return visible events dated today (UTC) or later. |
+| `GET` | `/api/events/published` | Public | Return all published events sorted by `eventDate`. |
+| `GET` | `/api/events/example` | Public (`ParseIntPipe`) | Demonstrates query parameter transformation (`?page=2` -> `200`, `?page=hello` -> `400`). |
+| `GET` | `/api/events/:id` | Public / Role-checked | Get a single event (`404` if missing, `403` if unauthorized draft). |
+| `GET` | `/api/events/:id/sessions` | Public / Role-checked | Get all sessions belonging to an event (`404` if event missing). |
+| `GET` | `/api/events/:id/sessions/:sessionId` | Public / Role-checked | Get a single session under its parent event (`404` if missing or mismatched). |
+| `POST` | `/api/events` | `ApiKeyGuard` + `organizer` / `admin` | Create a new event (`201 Created`, `400` on invalid body, `401` on bad API key, `403` for `student`). |
+| `POST` | `/api/events/:id/sessions` | `ApiKeyGuard` + Owner `organizer` / `admin` | Add a session to an event (`201 Created`, `400` on invalid dates/body, `401` on bad API key, `403` if non-owner). |
 
-1. **Middleware (`LoggerMiddleware` — `src/common/logger.middleware.ts`)**
-   - Applied globally across all routes in `AppModule`.
-   - Logs the HTTP method, request URL, and ISO timestamp to the terminal before route handling begins.
-2. **Guard (`ApiKeyGuard` — `src/common/api-key.guard.ts`)**
-   - Attached via `@UseGuards(ApiKeyGuard)` on `POST /api/events`.
-   - When `CLASSROOM_API_KEY` is configured, verifies that the incoming `x-api-key` header matches; otherwise throws `401 Unauthorized`.
-3. **Pipes (`ValidationPipe` & `ParseIntPipe`)**
-   - Global `ValidationPipe` (`whitelist: true`, `forbidNonWhitelisted: true`, `transform: true`) validates and transforms incoming DTO payloads before controller methods run.
-   - `ParseIntPipe` validates and converts numeric query/route parameters (such as `?page=2`).
-4. **Controller & Service (`EventsController` & `EventsService`)**
-   - Executes business logic and reads/writes in-memory event and session records.
-5. **Interceptor (`TimingInterceptor` — `src/common/timing.interceptor.ts`)**
-   - Attached to `EventsController` via `@UseInterceptors(TimingInterceptor)`.
-   - Measures execution time from request entry to response completion (`ms`) and logs it without altering the JSON response structure.
-
----
-
-## 5. Validation Rules
-
-- **Global `ValidationPipe` (`src/main.ts`):**
-  - `whitelist: true` — strips properties not defined on the DTO.
-  - `forbidNonWhitelisted: true` — rejects requests containing unexpected extra fields with `400 Bad Request`.
-  - `transform: true` — automatically transforms payloads into DTO class instances and primitive types.
-- **Create Event DTO (`CreateEventDto`):**
-  - `title`, `description`, `location`, `category`: required non-empty strings (`@IsString()`, `@IsNotEmpty()`).
-  - `eventDate`: required valid ISO-8601 date string (`@IsDateString()`).
-  - `isPublished`: optional boolean (`@IsBoolean()`, `@IsOptional()`).
-- **Create Session DTO (`CreateSessionDto`):**
-  - `title`, `speaker`, `room`: required non-empty strings.
-  - `startTime`, `endTime`: required valid ISO-8601 date strings.
-- **Numeric Parameter Validation (`ParseIntPipe`):**
-  - Rejects non-integer values (e.g., `?page=hello`) with `400 Bad Request`.
+### Query Parameters for `GET /api/events`
+* `category` — Case-insensitive exact match (e.g., `?category=technology`)
+* `location` — Case-insensitive partial match (e.g., `?location=Engineering`)
+* `isPublished` — Boolean filter (`?isPublished=true` or `?isPublished=false`)
+* `search` — Case-insensitive title substring search (e.g., `?search=cloud`)
+* `dateFrom` / `dateTo` — ISO date range boundaries
+* `sortBy` — `eventDate` (default) or `title`
+* `order` — `asc` (default) or `desc`
+* `page` — 1-based page number (default `1`)
+* `limit` — Items per page (default `5`)
 
 ---
 
-## 6. How to Test Middleware, Guard, Interceptor, and Pipes
+## NestJS Request Lifecycle & Data Storage
 
-You can run all automated HTTP checks directly from **`campus-events-api/requests.http`** using the VS Code **REST Client** extension:
+1. **Middleware (`LoggerMiddleware`):** Runs first for every incoming route (`*`), logging the HTTP method and `originalUrl` before calling `next()`.
+2. **Guard (`ApiKeyGuard`):** Runs before protected `POST` handlers, verifying `x-api-key` and throwing `401 Unauthorized` when missing or invalid.
+3. **Interceptor (`TimingInterceptor`):** Wraps handler execution via RxJS `tap()`, logging request start and total processing duration in milliseconds.
+4. **Pipes (`ValidationPipe`, `ParseIntPipe`):** Validates and transforms incoming DTO payloads (`whitelist: true`, `transform: true`, `enableImplicitConversion: true`) and route/query parameters, rejecting invalid input with `400 Bad Request`.
+5. **In-Memory Storage (`Map`):** `EventsService` seeds initial events and sessions into `Map<string, CampusEvent>` and `Map<string, EventSession>` stores on startup and sorts shallow copies so seed data order is never mutated.
 
-1. **Middleware (`LoggerMiddleware`) & Interceptor (`TimingInterceptor`):**
-   - Send any request (e.g., `GET http://localhost:3000/api/events`).
-   - Check the backend terminal to see `[Logger] GET /api/events ...` and `[Timing] GET /api/events - Xms`.
-2. **Guard (`ApiKeyGuard`):**
-   - Start the server with `CLASSROOM_API_KEY=campus-secret npm run start:dev`.
-   - Send `POST /api/events` with a missing or wrong `x-api-key` header → returns **`401 Unauthorized`**.
-   - Send `POST /api/events` with `x-api-key: campus-secret` → returns **`201 Created`**.
-3. **Pipes (`ValidationPipe` & `ParseIntPipe`):**
-   - Send `POST /api/events` with missing required fields, an invalid date, or an unknown extra field → returns **`400 Bad Request`**.
-   - Send `GET /api/events/example?page=hello` → returns **`400 Bad Request`** (`ParseIntPipe`).
-   - Send `GET /api/events/example?page=2` → returns **`200 OK`** with `{"page": 2, ...}`.
+---
+
+## Testing Guide (`requests.http`)
+
+Open `requests.http` in VS Code (with the **REST Client** extension) and run the numbered test cases against `http://localhost:3000/api`:
+
+* **Visibility & Filtering (`### 1` – `### 9`):** Verify `student` sees only published events while `org-1` and `admin-1` can view draft `evt-105`, and `org-2` receives `403 Forbidden` on `evt-105`.
+* **Nested Sessions & 404 Checks (`### 10` – `### 13`):** Verify missing event IDs and cross-event session IDs return `404 Not Found`.
+* **Creation & Ownership Enforcement (`### 14` – `### 18`):**
+  * `org-1` creates an event (`201 Created`) and adds a session to its own event `evt-101` (`201 Created`).
+  * `student-1` attempts to create an event (`403 Forbidden`).
+  * `org-2` attempts to add a session to `org-1`'s event `evt-101` (`403 Forbidden`).
+  * `admin-1` adds a session to `evt-101` (`201 Created`).
+* **Guards & Pipes (`### 19` – `### 22`):** Verify invalid `x-api-key` returns `401 Unauthorized` and invalid query/body inputs return `400 Bad Request`.

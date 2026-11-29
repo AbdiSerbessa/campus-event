@@ -1,38 +1,67 @@
 @baseUrl = http://localhost:3000/api
+@apiKey = campus-secret
 
-### 1. Get all events
+### 1. GET all events as default/student -> 200 OK (draft evt-105 is hidden)
 GET {{baseUrl}}/events
+x-user-id: student-1
+x-user-role: student
 
-### 2. Filter by category
+### 2. GET all events as admin -> 200 OK (includes draft evt-105)
+GET {{baseUrl}}/events
+x-user-id: admin-1
+x-user-role: admin
+
+### 3. GET all events as organizer org-1 -> 200 OK (includes published + org-1's own draft evt-105)
+GET {{baseUrl}}/events
+x-user-id: org-1
+x-user-role: organizer
+
+### 4. Filter by category -> 200 OK with matching category events
 GET {{baseUrl}}/events?category=technology
+x-user-id: student-1
+x-user-role: student
 
-### 3. Filter by publication status
+### 5. Filter by publication status -> 200 OK with matching isPublished events
 GET {{baseUrl}}/events?isPublished=true
+x-user-id: student-1
+x-user-role: student
 
-### 4. Sort and paginate
-GET {{baseUrl}}/events?sortBy=eventDate&order=asc&page=2&limit=2
+### 6. Sort and paginate -> 200 OK with sorted items & pagination metadata
+GET {{baseUrl}}/events?sortBy=eventDate&order=asc&page=1&limit=2
 
-### 5. Get upcoming events
+### 7. Get upcoming events -> 200 OK with events dated today or later
 GET {{baseUrl}}/events/upcoming
+x-user-id: student-1
+x-user-role: student
 
-### 6. Get an existing event
+### 8. Get an existing published event -> 200 OK
 GET {{baseUrl}}/events/evt-101
+x-user-id: student-1
+x-user-role: student
 
-### 7. Request a missing event (expect 404)
+### 9. Get another organizer's draft event as non-owner -> 403 Forbidden
+GET {{baseUrl}}/events/evt-105
+x-user-id: org-2
+x-user-role: organizer
+
+### 10. Request a missing event -> 404 Not Found
 GET {{baseUrl}}/events/not-real
 
-### 8. Get sessions for an event
+### 11. Get sessions for an event -> 200 OK with sessions for evt-101
 GET {{baseUrl}}/events/evt-101/sessions
 
-### 9. Get a session under its event
+### 12. Get a session under its event -> 200 OK
 GET {{baseUrl}}/events/evt-101/sessions/ses-201
 
-### 10. Request a session that does not belong to the event (expect 404)
+### 13. Request a session that does not belong to the event -> 404 Not Found
 GET {{baseUrl}}/events/evt-101/sessions/ses-203
 
-### 11. Create a valid event (expect 201)
+### 14. Create valid event as organizer org-1 -> 201 Created (ownerId set to org-1)
 POST {{baseUrl}}/events
 Content-Type: application/json
+x-api-key: {{apiKey}}
+x-user-id: org-1
+x-user-role: organizer
 
 {
   "title": "Intro to Cloud Computing",
@@ -43,88 +72,85 @@ Content-Type: application/json
   "isPublished": true
 }
 
-### 12. Create an event with missing title (expect 400)
+### 15. Attempt to create event as student -> 403 Forbidden
 POST {{baseUrl}}/events
 Content-Type: application/json
+x-api-key: {{apiKey}}
+x-user-id: student-1
+x-user-role: student
+
+{
+  "title": "Student Workshop Attempt",
+  "description": "Students cannot create events.",
+  "location": "Engineering Block, Room 2",
+  "eventDate": "2026-12-04T09:00:00.000Z",
+  "category": "technology",
+  "isPublished": true
+}
+
+### 16. Add session to owned event (evt-101 owned by org-1) as org-1 -> 201 Created
+POST {{baseUrl}}/events/evt-101/sessions
+Content-Type: application/json
+x-api-key: {{apiKey}}
+x-user-id: org-1
+x-user-role: organizer
+
+{
+  "title": "Hands-On Docker Lab",
+  "startsAt": "2026-12-04T13:00:00.000Z",
+  "endsAt": "2026-12-04T14:30:00.000Z",
+  "room": "Engineering Block, Room 2"
+}
+
+### 17. Attempt to add session to another organizer's event (evt-101 owned by org-1) as org-2 -> 403 Forbidden
+POST {{baseUrl}}/events/evt-101/sessions
+Content-Type: application/json
+x-api-key: {{apiKey}}
+x-user-id: org-2
+x-user-role: organizer
+
+{
+  "title": "Unauthorized Session",
+  "startsAt": "2026-12-04T13:00:00.000Z",
+  "endsAt": "2026-12-04T14:30:00.000Z",
+  "room": "Engineering Block, Room 2"
+}
+
+### 18. Add session to any event (evt-101 owned by org-1) as admin -> 201 Created
+POST {{baseUrl}}/events/evt-101/sessions
+Content-Type: application/json
+x-api-key: {{apiKey}}
+x-user-id: admin-1
+x-user-role: admin
+
+{
+  "title": "Admin Keynote Session",
+  "startsAt": "2026-12-04T15:00:00.000Z",
+  "endsAt": "2026-12-04T16:00:00.000Z",
+  "room": "Main Hall"
+}
+
+### 19. Create invalid event (missing title / bad types) -> 400 Bad Request
+POST {{baseUrl}}/events
+Content-Type: application/json
+x-api-key: {{apiKey}}
+x-user-id: org-1
+x-user-role: organizer
 
 {
   "description": "Missing title should return 400 Bad Request",
-  "location": "Engineering Block, Room 2",
-  "eventDate": "2026-12-04T09:00:00.000Z",
-  "category": "technology",
-  "isPublished": true
-}
-
-### Stretch: Search, dateFrom/dateTo, published-only route
-GET {{baseUrl}}/events?search=cloud&dateFrom=2026-11-01T00:00:00.000Z&dateTo=2027-02-01T00:00:00.000Z
-###
-GET {{baseUrl}}/events/published
-
-
-
-
-
-@baseUrl = http://localhost:3000/api
-@apiKey = campus-secret
-
-### 1. GET all events -> 200 OK (also triggers LoggerMiddleware & TimingInterceptor)
-GET {{baseUrl}}/events
-
-### 2. Filter by category -> 200 OK with matching category events
-GET {{baseUrl}}/events?category=technology
-
-### 3. Filter by publication status -> 200 OK with matching isPublished events
-GET {{baseUrl}}/events?isPublished=true
-
-### 4. Sort and paginate -> 200 OK with sorted items & pagination metadata
-GET {{baseUrl}}/events?sortBy=eventDate&order=asc&page=1&limit=2
-
-### 5. Get upcoming events -> 200 OK with events dated today or later
-GET {{baseUrl}}/events/upcoming
-
-### 6. Get existing event -> 200 OK
-GET {{baseUrl}}/events/evt-101
-
-### 7. Get missing event -> 404 Not Found
-GET {{baseUrl}}/events/not-real
-
-### 8. Get event sessions -> 200 OK with sessions for evt-101
-GET {{baseUrl}}/events/evt-101/sessions
-
-### 9. Create valid event -> 201 Created
-POST {{baseUrl}}/events
-Content-Type: application/json
-x-api-key: {{apiKey}}
-
-{
-  "title": "Intro to Cloud Computing",
-  "description": "A beginner-friendly campus workshop.",
-  "location": "Engineering Block, Room 2",
-  "eventDate": "2026-12-04T09:00:00.000Z",
-  "category": "technology",
-  "isPublished": true
-}
-
-### 10. Create invalid event (end/logic or missing/bad fields) -> 400 Bad Request
-POST {{baseUrl}}/events
-Content-Type: application/json
-x-api-key: {{apiKey}}
-
-{
-  "title": "",
   "location": "Engineering Block, Room 2",
   "eventDate": "not-a-date",
   "category": "technology",
   "isPublished": "not-a-boolean"
 }
 
-### 11. Middleware check -> 200 OK & check API console for [Logger] output
-GET {{baseUrl}}/events?page=1&limit=5
-
-### 12a. Guard check (missing/invalid key) -> 401 Unauthorized (when CLASSROOM_API_KEY is set & @UseGuards(ApiKeyGuard) is active)
+### 20. Guard check (invalid API key) -> 401 Unauthorized
 POST {{baseUrl}}/events
 Content-Type: application/json
 x-api-key: wrong-key
+x-user-id: org-1
+x-user-role: organizer
 
 {
   "title": "Unauthorized Workshop",
@@ -135,30 +161,21 @@ x-api-key: wrong-key
   "isPublished": true
 }
 
-### 12b. Guard check (valid key) -> 201 Created (when CLASSROOM_API_KEY=campus-secret & @UseGuards(ApiKeyGuard) is active)
+### 21. ParseIntPipe check (invalid numeric input) -> 400 Bad Request
+GET {{baseUrl}}/events/example?page=hello
+
+### 22. ValidationPipe check (invalid DTO body) -> 400 Bad Request
 POST {{baseUrl}}/events
 Content-Type: application/json
 x-api-key: {{apiKey}}
-
-{
-  "title": "Authorized Workshop",
-  "description": "Allowed with valid x-api-key header.",
-  "location": "Hall A",
-  "eventDate": "2026-12-10T10:00:00.000Z",
-  "category": "technology",
-  "isPublished": true
-}
-
-### 13. Interceptor check -> 200 OK & check API console for [Timing] start/completed ms log
-GET {{baseUrl}}/events/evt-101
-
-### 14. ParseIntPipe check (invalid numeric input) -> 400 Bad Request
-GET {{baseUrl}}/events/example?page=hello
-
-### 15. ValidationPipe check (invalid DTO body) -> 400 Bad Request
-POST {{baseUrl}}/events
-Content-Type: application/json
+x-user-id: org-1
+x-user-role: organizer
 
 {
   "title": "Valid Title Only"
 }
+
+### 23. Stretch: Search, dateFrom/dateTo, and published-only route
+GET {{baseUrl}}/events?search=cloud&dateFrom=2026-11-01T00:00:00.000Z&dateTo=2027-02-01T00:00:00.000Z
+###
+GET {{baseUrl}}/events/published

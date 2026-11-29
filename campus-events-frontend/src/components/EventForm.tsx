@@ -3,7 +3,13 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { createEvent, getErrorMessage } from "@/services/eventService";
+import { DEMO_ACTORS, type ActorProfile } from "@/types/event";
+import {
+  createEvent,
+  getActiveActor,
+  getErrorMessage,
+  isForbidden,
+} from "@/services/eventService";
 
 interface FormState {
   title: string;
@@ -25,13 +31,22 @@ const EMPTY: FormState = {
   isPublished: false,
 };
 
-const CATEGORY_SUGGESTIONS = ["technology", "workshop", "sports", "cultural", "academic", "career"];
+const CATEGORY_SUGGESTIONS = [
+  "technology",
+  "workshop",
+  "sports",
+  "cultural",
+  "academic",
+  "career",
+];
 
 function validate(form: FormState): Errors {
   const errors: Errors = {};
   if (!form.title.trim()) errors.title = "Enter a title for the event.";
-  if (!form.description.trim()) errors.description = "Enter a description of the event.";
-  if (!form.location.trim()) errors.location = "Enter where the event takes place.";
+  if (!form.description.trim())
+    errors.description = "Enter a description of the event.";
+  if (!form.location.trim())
+    errors.location = "Enter where the event takes place.";
   if (!form.eventDate) errors.eventDate = "Choose the event date and time.";
   else if (Number.isNaN(new Date(form.eventDate).getTime()))
     errors.eventDate = "Enter a valid date and time.";
@@ -41,15 +56,28 @@ function validate(form: FormState): Errors {
 
 export default function EventForm() {
   const router = useRouter();
+  const [actor, setActor] = useState<ActorProfile>(DEMO_ACTORS[0]);
   const [form, setForm] = useState<FormState>(EMPTY);
   const [errors, setErrors] = useState<Errors>({});
   const [apiError, setApiError] = useState<string | null>(null);
+  const [forbidden, setForbidden] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [created, setCreated] = useState<{ id: string; title: string } | null>(null);
+  const [created, setCreated] = useState<{
+    id: string;
+    title: string;
+    ownerId?: string;
+  } | null>(null);
   const redirectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    const syncActor = () => setActor(getActiveActor());
+    syncActor();
+    window.addEventListener("campus-actor-changed", syncActor);
+    window.addEventListener("storage", syncActor);
+
     return () => {
+      window.removeEventListener("campus-actor-changed", syncActor);
+      window.removeEventListener("storage", syncActor);
       if (redirectTimer.current) clearTimeout(redirectTimer.current);
     };
   }, []);
@@ -60,17 +88,17 @@ export default function EventForm() {
   };
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault(); // 1. stop the browser's own form submission
+    e.preventDefault();
     setApiError(null);
+    setForbidden(false);
     setCreated(null);
 
-    const found = validate(form); // 2. validate required fields
+    const found = validate(form);
     setErrors(found);
     if (Object.keys(found).length > 0) return;
 
     setSubmitting(true);
     try {
-      // 3. POST to the NestJS API using fetch()
       const event = await createEvent({
         title: form.title.trim(),
         description: form.description.trim(),
@@ -80,15 +108,17 @@ export default function EventForm() {
         isPublished: form.isPublished,
       });
 
-      // 4. success message + clear the form
-      setCreated({ id: event.id, title: event.title });
+      setCreated({ id: event.id, title: event.title, ownerId: event.ownerId });
       setForm(EMPTY);
-      // 5. make sure the event list shows the new event, then open its page
       router.refresh();
       if (event.id) {
-        redirectTimer.current = setTimeout(() => router.push(`/events/${event.id}`), 2000);
+        redirectTimer.current = setTimeout(
+          () => router.push(`/events/${event.id}`),
+          2000
+        );
       }
     } catch (error) {
+      setForbidden(isForbidden(error));
       setApiError(getErrorMessage(error));
     } finally {
       setSubmitting(false);
@@ -109,11 +139,18 @@ export default function EventForm() {
 
   return (
     <form className="form-card" onSubmit={handleSubmit} noValidate>
+      <p className="muted">
+        Submitting as <strong>{actor.label}</strong> (role:{" "}
+        <code>{actor.role}</code>)
+      </p>
+
       {created && (
         <div className="notice notice-success" role="status">
           <strong>Event created</strong>
           <p>
-            &ldquo;{created.title}&rdquo; was saved. Opening the event page...{" "}
+            &ldquo;{created.title}&rdquo; was saved
+            {created.ownerId ? ` (owner: ${created.ownerId})` : ""}. Opening
+            the event page...{" "}
             <Link href={`/events/${created.id}`}>Go now</Link>
           </p>
         </div>
@@ -121,7 +158,11 @@ export default function EventForm() {
 
       {apiError && (
         <div className="notice notice-error" role="alert">
-          <strong>The event could not be created</strong>
+          <strong>
+            {forbidden
+              ? "403 Forbidden — Role not permitted"
+              : "The event could not be created"}
+          </strong>
           <p>{apiError}</p>
         </div>
       )}
@@ -135,38 +176,64 @@ export default function EventForm() {
 
       <div className="field">
         <label htmlFor="title">Title</label>
-        <input id="title" type="text" value={form.title}
-          onChange={(e) => update("title", e.target.value)} {...errorProps("title")} />
+        <input
+          id="title"
+          type="text"
+          value={form.title}
+          onChange={(e) => update("title", e.target.value)}
+          {...errorProps("title")}
+        />
         <FieldError name="title" />
       </div>
 
       <div className="field">
         <label htmlFor="description">Description</label>
-        <textarea id="description" rows={5} value={form.description}
-          onChange={(e) => update("description", e.target.value)} {...errorProps("description")} />
+        <textarea
+          id="description"
+          rows={5}
+          value={form.description}
+          onChange={(e) => update("description", e.target.value)}
+          {...errorProps("description")}
+        />
         <FieldError name="description" />
       </div>
 
       <div className="form-row">
         <div className="field">
           <label htmlFor="location">Location</label>
-          <input id="location" type="text" value={form.location}
-            onChange={(e) => update("location", e.target.value)} {...errorProps("location")} />
+          <input
+            id="location"
+            type="text"
+            value={form.location}
+            onChange={(e) => update("location", e.target.value)}
+            {...errorProps("location")}
+          />
           <FieldError name="location" />
         </div>
 
         <div className="field">
           <label htmlFor="eventDate">Event date and time</label>
-          <input id="eventDate" type="datetime-local" value={form.eventDate}
-            onChange={(e) => update("eventDate", e.target.value)} {...errorProps("eventDate")} />
+          <input
+            id="eventDate"
+            type="datetime-local"
+            value={form.eventDate}
+            onChange={(e) => update("eventDate", e.target.value)}
+            {...errorProps("eventDate")}
+          />
           <FieldError name="eventDate" />
         </div>
       </div>
 
       <div className="field">
         <label htmlFor="category">Category</label>
-        <input id="category" type="text" list="form-category-options" value={form.category}
-          onChange={(e) => update("category", e.target.value)} {...errorProps("category")} />
+        <input
+          id="category"
+          type="text"
+          list="form-category-options"
+          value={form.category}
+          onChange={(e) => update("category", e.target.value)}
+          {...errorProps("category")}
+        />
         <datalist id="form-category-options">
           {CATEGORY_SUGGESTIONS.map((c) => (
             <option key={c} value={c} />
@@ -176,8 +243,12 @@ export default function EventForm() {
       </div>
 
       <div className="checkbox-field">
-        <input id="isPublished" type="checkbox" checked={form.isPublished}
-          onChange={(e) => update("isPublished", e.target.checked)} />
+        <input
+          id="isPublished"
+          type="checkbox"
+          checked={form.isPublished}
+          onChange={(e) => update("isPublished", e.target.checked)}
+        />
         <label htmlFor="isPublished">Publish this event</label>
       </div>
 

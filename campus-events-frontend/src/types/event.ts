@@ -1,5 +1,21 @@
+export type UserRole = "student" | "organizer" | "admin";
+
+export interface ActorProfile {
+  userId: string;
+  role: UserRole;
+  label: string;
+}
+
+export const DEMO_ACTORS: ActorProfile[] = [
+  { userId: "student-1", role: "student", label: "Student (student-1)" },
+  { userId: "org-1", role: "organizer", label: "Organizer 1 (org-1)" },
+  { userId: "org-2", role: "organizer", label: "Organizer 2 (org-2)" },
+  { userId: "admin-1", role: "admin", label: "Admin (admin-1)" },
+];
+
 export interface Event {
   id: string;
+  ownerId?: string;
   title: string;
   description: string;
   location: string;
@@ -26,7 +42,7 @@ export interface PaginatedEvents {
 }
 
 /** Body sent to POST /api/events */
-export type CreateEventInput = Omit<Event, "id">;
+export type CreateEventInput = Omit<Event, "id" | "ownerId">;
 
 /** Query parameters supported by GET /api/events */
 export interface EventQuery {

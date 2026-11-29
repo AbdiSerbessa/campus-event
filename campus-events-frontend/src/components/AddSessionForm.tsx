@@ -1,7 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { DEMO_ACTORS, type ActorProfile } from "@/types/event";
+import {
+  createEventSession,
+  getActiveActor,
+  getErrorMessage,
+  isForbidden,
+} from "@/services/eventService";
 
 type AddSessionFormProps = {
   eventId: string;
@@ -9,40 +16,40 @@ type AddSessionFormProps = {
 
 export default function AddSessionForm({ eventId }: AddSessionFormProps) {
   const router = useRouter();
+  const [actor, setActor] = useState<ActorProfile>(DEMO_ACTORS[0]);
   const [title, setTitle] = useState("");
   const [room, setRoom] = useState("");
   const [startsAt, setStartsAt] = useState("");
   const [endsAt, setEndsAt] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [forbidden, setForbidden] = useState(false);
 
-  const apiBaseUrl =
-    process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:3000/api";
+  useEffect(() => {
+    const syncActor = () => setActor(getActiveActor());
+    syncActor();
+    window.addEventListener("campus-actor-changed", syncActor);
+    window.addEventListener("storage", syncActor);
+
+    return () => {
+      window.removeEventListener("campus-actor-changed", syncActor);
+      window.removeEventListener("storage", syncActor);
+    };
+  }, []);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
+    setForbidden(false);
     setSubmitting(true);
 
     try {
-      const response = await fetch(`${apiBaseUrl}/events/${eventId}/sessions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title,
-          room,
-          startsAt: new Date(startsAt).toISOString(),
-          endsAt: new Date(endsAt).toISOString(),
-        }),
+      await createEventSession(eventId, {
+        title: title.trim(),
+        room: room.trim(),
+        startsAt: new Date(startsAt).toISOString(),
+        endsAt: new Date(endsAt).toISOString(),
       });
-
-      if (!response.ok) {
-        const data = await response.json().catch(() => null);
-        const msg = Array.isArray(data?.message)
-          ? data.message.join(", ")
-          : data?.message || "Failed to create session";
-        throw new Error(msg);
-      }
 
       setTitle("");
       setRoom("");
@@ -50,17 +57,30 @@ export default function AddSessionForm({ eventId }: AddSessionFormProps) {
       setEndsAt("");
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong");
+      setForbidden(isForbidden(err));
+      setError(getErrorMessage(err));
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <form onSubmit={handleSubmit} className="detail-card" style={{ marginTop: "1.5rem" }}>
+    <form
+      onSubmit={handleSubmit}
+      className="detail-card"
+      style={{ marginTop: "1.5rem" }}
+    >
       <h3>Add a session</h3>
+      <p className="muted">
+        Acting as <strong>{actor.label}</strong> on event{" "}
+        <code>{eventId}</code>
+      </p>
 
-      {error && <p style={{ color: "#b91c1c" }}>{error}</p>}
+      {error && (
+        <p style={{ color: "#b91c1c" }}>
+          {forbidden ? `403 Forbidden: ${error}` : error}
+        </p>
+      )}
 
       <div>
         <label htmlFor="session-title">Session title</label>
@@ -97,17 +117,17 @@ export default function AddSessionForm({ eventId }: AddSessionFormProps) {
         />
       </div>
 
-     <div>
-  <label htmlFor="session-ends">Ends at</label>
-  <input
-    id="session-ends"
-    type="datetime-local"
-    required
-    min={startsAt || undefined}
-    value={endsAt}
-    onChange={(e) => setEndsAt(e.target.value)}
-  />
-</div>
+      <div>
+        <label htmlFor="session-ends">Ends at</label>
+        <input
+          id="session-ends"
+          type="datetime-local"
+          required
+          min={startsAt || undefined}
+          value={endsAt}
+          onChange={(e) => setEndsAt(e.target.value)}
+        />
+      </div>
 
       <button type="submit" disabled={submitting} className="btn btn-primary">
         {submitting ? "Adding session..." : "Add session"}

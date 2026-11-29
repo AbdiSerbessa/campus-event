@@ -1,5 +1,8 @@
+export type UserRole = "admin" | "organizer" | "student";
+
 export interface CampusEvent {
   id: string;
+  ownerId: string;
   title: string;
   description: string;
   location: string;
