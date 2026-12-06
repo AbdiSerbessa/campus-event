@@ -1,34 +1,54 @@
 import {
+  BadRequestException,
   Body,
   Controller,
-  ForbiddenException,
   Get,
-  Headers,
   HttpCode,
   HttpStatus,
   Param,
   ParseIntPipe,
+  Patch,
   Post,
   Query,
+  Req,
   Res,
+  UploadedFile,
   UseGuards,
   UseInterceptors,
 } from "@nestjs/common";
-import type { Response } from "express";
-import { TimingInterceptor } from "../common/timing.interceptor";
-import { CreateEventDto } from "./dto/create-event.dto";
-import { FindEventsQueryDto } from "./dto/find-events-query.dto";
-import { EventsService } from "./events.service";
-import { CreateSessionDto } from "./dto/create-session.dto";
-import { ApiKeyGuard } from "../common/api-key.guard";
-import type { UserRole } from "./entities/event.entity";
+import { FileInterceptor } from "@nestjs/platform-express";
+import { Throttle } from "@nestjs/throttler";
+import type { Request, Response } from "express";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { diskStorage } from "multer";
+import { Roles } from "../common/roles.decorator.js";
+import { resolveActor, RolesGuard } from "../common/roles.guard.js";
+import { TimingInterceptor } from "../common/timing.interceptor.js";
+import { CreateEventDto } from "./dto/create-event.dto.js";
+import { CreateSessionDto } from "./dto/create-session.dto.js";
+import { FindEventsQueryDto } from "./dto/find-events-query.dto.js";
+import { UpdateEventDto } from "./dto/update-event.dto.js";
+import { UpdateSessionDto } from "./dto/update-session.dto.js";
+import { EventsService } from "./events.service.js";
 
-function parseRole(rawRole?: string): UserRole {
-  if (rawRole === "admin" || rawRole === "organizer" || rawRole === "student") {
-    return rawRole;
-  }
-  return "student";
-}
+const ALLOWED_POSTER_MIME_TO_EXT: Record<string, string> = {
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+};
+
+const posterStorage = diskStorage({
+  destination: (_req, _file, cb) => {
+    const dest = path.resolve(process.cwd(), "uploads");
+    fs.mkdirSync(dest, { recursive: true });
+    cb(null, dest);
+  },
+  filename: (_req, file, cb) => {
+    const ext = ALLOWED_POSTER_MIME_TO_EXT[file.mimetype] ?? ".bin";
+    const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`;
+    cb(null, unique);
+  },
+});
 
 @UseInterceptors(TimingInterceptor)
 @Controller("events")
@@ -38,22 +58,18 @@ export class EventsController {
   @Get()
   findAll(
     @Query() query: FindEventsQueryDto,
-    @Headers("x-user-id") userId: string | undefined,
-    @Headers("x-user-role") rawRole: string | undefined,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const role = parseRole(rawRole);
-    const result = this.eventsService.findAll(query, role, userId);
+    const actor = resolveActor(req);
+    const result = this.eventsService.findAll(query, actor);
     res.setHeader("X-Total-Count", String(result.total));
     return result;
   }
 
   @Get("upcoming")
-  findUpcoming(
-    @Headers("x-user-id") userId?: string,
-    @Headers("x-user-role") rawRole?: string,
-  ) {
-    return this.eventsService.findUpcoming(parseRole(rawRole), userId);
+  findUpcoming(@Req() req: Request) {
+    return this.eventsService.findUpcoming(resolveActor(req));
   }
 
   @Get("published")
@@ -70,68 +86,122 @@ export class EventsController {
   }
 
   @Get(":id")
-  findOne(
+  findOne(@Param("id") id: string, @Req() req: Request) {
+    return this.eventsService.findOne(id, resolveActor(req));
+  }
+
+  @Get(":id/poster")
+  getPoster(
     @Param("id") id: string,
-    @Headers("x-user-id") userId?: string,
-    @Headers("x-user-role") rawRole?: string,
+    @Req() req: Request,
+    @Res() res: Response,
   ) {
-    return this.eventsService.findOne(id, parseRole(rawRole), userId);
+    const filePath = this.eventsService.getPosterPath(id, resolveActor(req));
+    return res.sendFile(filePath);
   }
 
   @Get(":id/sessions")
-  findSessions(
-    @Param("id") id: string,
-    @Headers("x-user-id") userId?: string,
-    @Headers("x-user-role") rawRole?: string,
-  ) {
-    return this.eventsService.findSessionsByEventId(id, parseRole(rawRole), userId);
+  findSessions(@Param("id") id: string, @Req() req: Request) {
+    return this.eventsService.findSessionsByEventId(id, resolveActor(req));
   }
 
   @Get(":id/sessions/:sessionId")
   findOneSession(
     @Param("id") id: string,
     @Param("sessionId") sessionId: string,
-    @Headers("x-user-id") userId?: string,
-    @Headers("x-user-role") rawRole?: string,
+    @Req() req: Request,
   ) {
-    return this.eventsService.findOneSession(
-      id,
-      sessionId,
-      parseRole(rawRole),
-      userId,
-    );
+    return this.eventsService.findOneSession(id, sessionId, resolveActor(req));
   }
 
   @Post()
-  @UseGuards(ApiKeyGuard)
+  @UseGuards(RolesGuard)
+  @Roles("ADMIN", "ORGANIZER")
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   @HttpCode(HttpStatus.CREATED)
-  create(
-    @Body() body: CreateEventDto,
-    @Headers("x-user-id") userId?: string,
-    @Headers("x-user-role") rawRole?: string,
+  create(@Body() body: CreateEventDto, @Req() req: Request) {
+    return this.eventsService.create(body, resolveActor(req));
+  }
+
+  @Post(":id/poster")
+  @UseGuards(RolesGuard)
+  @Roles("ADMIN", "ORGANIZER")
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @HttpCode(HttpStatus.CREATED)
+  @UseInterceptors(
+    FileInterceptor("file", {
+      storage: posterStorage,
+      limits: { fileSize: 5 * 1024 * 1024 },
+      fileFilter: (_req, file, cb) => {
+        if (!ALLOWED_POSTER_MIME_TO_EXT[file.mimetype]) {
+          cb(
+            new BadRequestException(
+              "Only image/jpeg and image/png files are allowed",
+            ),
+            false,
+          );
+          return;
+        }
+        cb(null, true);
+      },
+    }),
+  )
+  uploadPoster(
+    @Param("id") id: string,
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @Req() req: Request,
   ) {
-    const role = parseRole(rawRole);
-    if (role !== "admin" && role !== "organizer") {
-      throw new ForbiddenException("Only organizers or admins can create events");
+    if (!file) {
+      throw new BadRequestException("Poster file is required");
     }
-    const ownerId = userId?.trim() || (role === "admin" ? "admin-1" : "org-1");
-    return this.eventsService.create(body, ownerId);
+    return this.eventsService.setPosterFile(
+      id,
+      file.filename,
+      file.path,
+      resolveActor(req),
+    );
   }
 
   @Post(":id/sessions")
-  @UseGuards(ApiKeyGuard)
+  @UseGuards(RolesGuard)
+  @Roles("ADMIN", "ORGANIZER")
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   @HttpCode(HttpStatus.CREATED)
   createSession(
     @Param("id") id: string,
     @Body() body: CreateSessionDto,
-    @Headers("x-user-id") userId?: string,
-    @Headers("x-user-role") rawRole?: string,
+    @Req() req: Request,
   ) {
-    const role = parseRole(rawRole);
-    if (role !== "admin" && role !== "organizer") {
-      throw new ForbiddenException("Only event owners or admins can add sessions");
-    }
-    const actorId = userId?.trim() || (role === "admin" ? "admin-1" : "org-1");
-    return this.eventsService.createSession(id, body, role, actorId);
+    return this.eventsService.createSession(id, body, resolveActor(req));
+  }
+
+  @Patch(":id")
+  @UseGuards(RolesGuard)
+  @Roles("ADMIN", "ORGANIZER")
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  update(
+    @Param("id") id: string,
+    @Body() body: UpdateEventDto,
+    @Req() req: Request,
+  ) {
+    return this.eventsService.update(id, body, resolveActor(req));
+  }
+
+  @Patch(":id/sessions/:sessionId")
+  @UseGuards(RolesGuard)
+  @Roles("ADMIN", "ORGANIZER")
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  updateSession(
+    @Param("id") id: string,
+    @Param("sessionId") sessionId: string,
+    @Body() body: UpdateSessionDto,
+    @Req() req: Request,
+  ) {
+    return this.eventsService.updateSession(
+      id,
+      sessionId,
+      body,
+      resolveActor(req),
+    );
   }
 }

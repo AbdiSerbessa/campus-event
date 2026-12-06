@@ -63,10 +63,10 @@ export default function EventForm() {
   const [forbidden, setForbidden] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [created, setCreated] = useState<{
-    id: string;
-    title: string;
-    ownerId?: string;
-  } | null>(null);
+  id: string;
+  title: string;
+  organizerId?: string;
+} | null>(null);
   const redirectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -108,7 +108,11 @@ export default function EventForm() {
         isPublished: form.isPublished,
       });
 
-      setCreated({ id: event.id, title: event.title, ownerId: event.ownerId });
+      setCreated({
+  id: event.id,
+  title: event.title,
+  organizerId: event.organizerId ?? event.ownerId,
+});
       setForm(EMPTY);
       router.refresh();
       if (event.id) {
@@ -149,7 +153,7 @@ export default function EventForm() {
           <strong>Event created</strong>
           <p>
             &ldquo;{created.title}&rdquo; was saved
-            {created.ownerId ? ` (owner: ${created.ownerId})` : ""}. Opening
+            {created.organizerId ? ` (organizer: ${created.organizerId})` : ""}.. Opening
             the event page...{" "}
             <Link href={`/events/${created.id}`}>Go now</Link>
           </p>

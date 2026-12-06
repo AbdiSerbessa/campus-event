@@ -19,11 +19,13 @@ async function getServerActor(): Promise<ServerActor | undefined> {
   try {
     const parsed = JSON.parse(decodeURIComponent(raw)) as Partial<ServerActor>;
     if (
-      typeof parsed.userId === "string" &&
-      (parsed.role === "student" ||
-        parsed.role === "organizer" ||
-        parsed.role === "admin")
-    ) {
+  typeof parsed.userId === "string" &&
+  parsed.userId.trim() !== "" &&
+  (parsed.role === "STUDENT" ||
+    parsed.role === "ORGANIZER" ||
+    parsed.role === "ADMIN")
+)
+ {
       return { userId: parsed.userId, role: parsed.role };
     }
     return undefined;

@@ -16,6 +16,7 @@ import StatusBadge from "@/components/StatusBadge";
 import ErrorMessage from "@/components/ErrorMessage";
 import EmptyState from "@/components/EmptyState";
 import AddSessionForm from "@/components/AddSessionForm";
+import EventAuthorizationTester from "@/components/EventAuthorizationTester";
 
 async function getServerActor(): Promise<ServerActor | undefined> {
   const cookieStore = await cookies();
@@ -26,9 +27,10 @@ async function getServerActor(): Promise<ServerActor | undefined> {
     const parsed = JSON.parse(decodeURIComponent(raw)) as Partial<ServerActor>;
     if (
       typeof parsed.userId === "string" &&
-      (parsed.role === "student" ||
-        parsed.role === "organizer" ||
-        parsed.role === "admin")
+      parsed.userId.trim() !== "" &&
+      (parsed.role === "STUDENT" ||
+        parsed.role === "ORGANIZER" ||
+        parsed.role === "ADMIN")
     ) {
       return { userId: parsed.userId, role: parsed.role };
     }
@@ -86,6 +88,8 @@ export default async function EventDetailsPage({
         </ul>
         <p className="detail-desc">{event.description}</p>
       </article>
+
+      <EventAuthorizationTester event={event} sessions={sessions} />
 
       <section aria-labelledby="sessions-heading">
         <h2 id="sessions-heading">Sessions</h2>

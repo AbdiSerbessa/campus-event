@@ -5,6 +5,8 @@ import type {
   EventQuery,
   PaginatedEvents,
   Session,
+  UpdateEventInput,
+  UpdateSessionInput,
   UserRole,
 } from "@/types/event";
 
@@ -13,13 +15,11 @@ const API_URL =
 
 const ACTOR_STORAGE_KEY = "campus_events_actor";
 const DEFAULT_ACTOR: ActorProfile = {
-  userId: "student-1",
-  role: "student",
-  label: "Student (student-1)",
+  userId: "user-30",
+  role: "STUDENT",
+  label: "Student (user-30)",
 };
 
-// Local dev fallback so POST requests pass ApiKeyGuard in local testing.
-// Avoid placing sensitive production secrets in NEXT_PUBLIC_* client code.
 const DEV_API_KEY =
   process.env.NEXT_PUBLIC_CLASSROOM_API_KEY ?? "campus-secret";
 
@@ -39,14 +39,12 @@ export class ApiError extends Error {
   }
 }
 
-/** True when the API said the requested resource does not exist (or the id is malformed). */
+/** True when the API returned 404 (missing resource or hidden/non-owned resource). */
 export function isNotFound(error: unknown): boolean {
-  return (
-    error instanceof ApiError && (error.status === 404 || error.status === 400)
-  );
+  return error instanceof ApiError && error.status === 404;
 }
 
-/** True when the API rejected the request due to role or resource ownership (403). */
+/** True when the API rejected the request due to role permissions (403). */
 export function isForbidden(error: unknown): boolean {
   return error instanceof ApiError && error.status === 403;
 }
@@ -55,6 +53,15 @@ export function getErrorMessage(error: unknown): string {
   return error instanceof Error
     ? error.message
     : "Something went wrong. Please try again.";
+}
+
+function normalizeRole(role: unknown): UserRole | null {
+  if (typeof role !== "string") return null;
+  const upper = role.toUpperCase();
+  if (upper === "STUDENT" || upper === "ORGANIZER" || upper === "ADMIN") {
+    return upper;
+  }
+  return null;
 }
 
 export function getActiveActor(): ActorProfile {
@@ -67,20 +74,15 @@ export function getActiveActor(): ActorProfile {
     if (!raw) return DEFAULT_ACTOR;
 
     const parsed = JSON.parse(raw) as Partial<ActorProfile>;
-    if (
-      typeof parsed.userId === "string" &&
-      parsed.userId.trim() !== "" &&
-      (parsed.role === "student" ||
-        parsed.role === "organizer" ||
-        parsed.role === "admin")
-    ) {
+    const role = normalizeRole(parsed.role);
+    if (typeof parsed.userId === "string" && parsed.userId.trim() !== "" && role) {
       return {
         userId: parsed.userId,
-        role: parsed.role,
+        role,
         label:
           typeof parsed.label === "string"
             ? parsed.label
-            : `${parsed.role} (${parsed.userId})`,
+            : `${role} (${parsed.userId})`,
       };
     }
   } catch {
@@ -107,9 +109,10 @@ function buildHeaders(
   overrideUserId?: string
 ): Record<string, string> {
   const actor = getActiveActor();
+  const role = overrideRole ?? actor.role;
   const headers: Record<string, string> = {
     "x-user-id": overrideUserId ?? actor.userId,
-    "x-user-role": overrideRole ?? actor.role,
+    "x-user-role": role,
   };
 
   if (method !== "GET" && method !== "HEAD") {
@@ -128,7 +131,6 @@ async function readErrorMessage(
 ): Promise<string> {
   try {
     const body = await response.json();
-    // NestJS validation errors: { message: string | string[] }
     if (Array.isArray(body?.message)) return body.message.join(", ");
     if (typeof body?.message === "string") return body.message;
   } catch {
@@ -137,7 +139,6 @@ async function readErrorMessage(
   return fallback;
 }
 
-/** Thin wrapper around the native fetch() that adds auth/role headers and error handling. */
 async function request<T>(
   path: string,
   errorMessage: string,
@@ -182,7 +183,6 @@ async function request<T>(
   return (await response.json()) as T;
 }
 
-/** Accepts a plain array or a wrapper object such as { items: [...] } / { data: [...] }. */
 function toArray<T>(data: unknown): T[] {
   if (Array.isArray(data)) return data as T[];
   if (data && typeof data === "object") {
@@ -291,6 +291,21 @@ export async function createEvent(event: CreateEventInput): Promise<Event> {
   });
 }
 
+export async function updateEvent(
+  id: string,
+  event: UpdateEventInput
+): Promise<Event> {
+  return request<Event>(
+    `/events/${encodeURIComponent(id)}`,
+    "Failed to update event",
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(event),
+    }
+  );
+}
+
 export async function createEventSession(
   eventId: string,
   session: Omit<Session, "id" | "eventId">
@@ -304,4 +319,56 @@ export async function createEventSession(
       body: JSON.stringify(session),
     }
   );
+}
+
+export async function updateEventSession(
+  eventId: string,
+  sessionId: string,
+  session: UpdateSessionInput
+): Promise<Session> {
+  return request<Session>(
+    `/events/${encodeURIComponent(eventId)}/sessions/${encodeURIComponent(sessionId)}`,
+    "Failed to update session",
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(session),
+    }
+  );
+}
+export async function uploadEventPoster(
+  eventId: string,
+  file: File,
+): Promise<{ id: string; posterFile: string }> {
+  const formData = new FormData();
+  formData.append("file", file);
+
+  const headers = buildHeaders("POST");
+
+  let response: Response;
+  try {
+    response = await fetch(
+      `${API_URL}/events/${encodeURIComponent(eventId)}/poster`,
+      {
+        method: "POST",
+        cache: "no-store",
+        headers,
+        body: formData,
+      },
+    );
+  } catch {
+    throw new ApiError(
+      "Cannot reach the Campus Events API. Check that the backend is running and that NEXT_PUBLIC_API_BASE_URL is correct.",
+      0,
+    );
+  }
+
+  if (!response.ok) {
+    throw new ApiError(
+      await readErrorMessage(response, "Failed to upload event poster"),
+      response.status,
+    );
+  }
+
+  return (await response.json()) as { id: string; posterFile: string };
 }

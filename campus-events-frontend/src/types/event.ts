@@ -1,4 +1,4 @@
-export type UserRole = "student" | "organizer" | "admin";
+export type UserRole = "STUDENT" | "ORGANIZER" | "ADMIN";
 
 export interface ActorProfile {
   userId: string;
@@ -7,14 +7,15 @@ export interface ActorProfile {
 }
 
 export const DEMO_ACTORS: ActorProfile[] = [
-  { userId: "student-1", role: "student", label: "Student (student-1)" },
-  { userId: "org-1", role: "organizer", label: "Organizer 1 (org-1)" },
-  { userId: "org-2", role: "organizer", label: "Organizer 2 (org-2)" },
-  { userId: "admin-1", role: "admin", label: "Admin (admin-1)" },
+  { userId: "user-30", role: "STUDENT", label: "Student (user-30)" },
+  { userId: "user-10", role: "ORGANIZER", label: "Organizer 1 (user-10)" },
+  { userId: "user-20", role: "ORGANIZER", label: "Organizer 2 (user-20)" },
+  { userId: "user-1", role: "ADMIN", label: "Admin (user-1)" },
 ];
 
 export interface Event {
   id: string;
+  organizerId?: string;
   ownerId?: string;
   title: string;
   description: string;
@@ -42,7 +43,13 @@ export interface PaginatedEvents {
 }
 
 /** Body sent to POST /api/events */
-export type CreateEventInput = Omit<Event, "id" | "ownerId">;
+export type CreateEventInput = Omit<Event, "id" | "organizerId" | "ownerId">;
+
+/** Body sent to PATCH /api/events/:id */
+export type UpdateEventInput = Partial<CreateEventInput>;
+
+/** Body sent to PATCH /api/events/:id/sessions/:sessionId */
+export type UpdateSessionInput = Partial<Omit<Session, "id" | "eventId">>;
 
 /** Query parameters supported by GET /api/events */
 export interface EventQuery {

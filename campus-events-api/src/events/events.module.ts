@@ -1,10 +1,14 @@
 import { Module } from "@nestjs/common";
-import { EventsController } from "./events.controller";
-import { EventsService } from "./events.service";
+import { RolesGuard } from "../common/roles.guard.js";
+import { EventsController } from "./events.controller.js";
+import { EventsService } from "./events.service.js";
+import { EventPolicy } from "./policies/event.policy.js";
+import { MailModule } from "../mail/mail.module.js";
 
 @Module({
+  imports: [MailModule],
   controllers: [EventsController],
-  providers: [EventsService],
-  exports: [EventsService],
+  providers: [EventsService, EventPolicy, RolesGuard],
+  exports: [EventsService, EventPolicy],
 })
 export class EventsModule {}

@@ -1,14 +1,16 @@
-export type UserRole = "admin" | "organizer" | "student";
+export type UserRole = "ADMIN" | "ORGANIZER" | "STUDENT";
 
 export interface CampusEvent {
   id: string;
-  ownerId: string;
+  organizerId: string;
+  ownerId?: string;
   title: string;
   description: string;
   location: string;
   eventDate: string;
   category: string;
   isPublished: boolean;
+  posterFile?: string;
 }
 
 export interface EventSession {

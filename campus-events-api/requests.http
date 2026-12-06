@@ -1,181 +1,125 @@
 @baseUrl = http://localhost:3000/api
-@apiKey = campus-secret
+@adminId = user-1
+@adminRole = ADMIN
+@org1Id = user-10
+@org2Id = user-20
+@orgRole = ORGANIZER
+@studentId = user-30
+@studentRole = STUDENT
 
-### 1. GET all events as default/student -> 200 OK (draft evt-105 is hidden)
-GET {{baseUrl}}/events
-x-user-id: student-1
-x-user-role: student
+### Test 1: ADMIN updates evt-102 (owned by user-20) -> Expect 200
+PATCH {{baseUrl}}/events/evt-102
+Content-Type: application/json
+x-user-id: {{adminId}}
+x-user-role: {{adminRole}}
 
-### 2. GET all events as admin -> 200 OK (includes draft evt-105)
-GET {{baseUrl}}/events
-x-user-id: admin-1
-x-user-role: admin
+{
+  "title": "Full-Stack TypeScript & NestJS Bootcamp (Updated by Admin)"
+}
 
-### 3. GET all events as organizer org-1 -> 200 OK (includes published + org-1's own draft evt-105)
-GET {{baseUrl}}/events
-x-user-id: org-1
-x-user-role: organizer
+### Test 2: ORGANIZER user-10 updates own evt-101 -> Expect 200
+PATCH {{baseUrl}}/events/evt-101
+Content-Type: application/json
+x-user-id: {{org1Id}}
+x-user-role: {{orgRole}}
 
-### 4. Filter by category -> 200 OK with matching category events
-GET {{baseUrl}}/events?category=technology
-x-user-id: student-1
-x-user-role: student
+{
+  "location": "Engineering Block, Room 204"
+}
 
-### 5. Filter by publication status -> 200 OK with matching isPublished events
-GET {{baseUrl}}/events?isPublished=true
-x-user-id: student-1
-x-user-role: student
+### Test 3: ORGANIZER user-10 updates evt-102 (owned by user-20) -> Expect 404
+PATCH {{baseUrl}}/events/evt-102
+Content-Type: application/json
+x-user-id: {{org1Id}}
+x-user-role: {{orgRole}}
 
-### 6. Sort and paginate -> 200 OK with sorted items & pagination metadata
-GET {{baseUrl}}/events?sortBy=eventDate&order=asc&page=1&limit=2
+{
+  "title": "Unauthorized Edit Attempt"
+}
 
-### 7. Get upcoming events -> 200 OK with events dated today or later
-GET {{baseUrl}}/events/upcoming
-x-user-id: student-1
-x-user-role: student
+### Test 4: STUDENT updates evt-101 -> Expect 403
+PATCH {{baseUrl}}/events/evt-101
+Content-Type: application/json
+x-user-id: {{studentId}}
+x-user-role: {{studentRole}}
 
-### 8. Get an existing published event -> 200 OK
-GET {{baseUrl}}/events/evt-101
-x-user-id: student-1
-x-user-role: student
+{
+  "title": "Student Edit Attempt"
+}
 
-### 9. Get another organizer's draft event as non-owner -> 403 Forbidden
+### Test 5: ORGANIZER user-10 updates session ses-201 under own evt-101 -> Expect 200
+PATCH {{baseUrl}}/events/evt-101/sessions/ses-201
+Content-Type: application/json
+x-user-id: {{org1Id}}
+x-user-role: {{orgRole}}
+
+{
+  "room": "Engineering Block, Room 204"
+}
+
+### Test 6: ORGANIZER user-10 updates session ses-203 under evt-102 (owned by user-20) -> Expect 404
+PATCH {{baseUrl}}/events/evt-102/sessions/ses-203
+Content-Type: application/json
+x-user-id: {{org1Id}}
+x-user-role: {{orgRole}}
+
+{
+  "room": "Unauthorized Room Change"
+}
+
+### Test 7: STUDENT updates a session -> Expect 403
+PATCH {{baseUrl}}/events/evt-101/sessions/ses-201
+Content-Type: application/json
+x-user-id: {{studentId}}
+x-user-role: {{studentRole}}
+
+{
+  "title": "Student Session Edit Attempt"
+}
+
+### Test 8: Event ID does not exist -> Expect 404
+PATCH {{baseUrl}}/events/evt-999
+Content-Type: application/json
+x-user-id: {{adminId}}
+x-user-role: {{adminRole}}
+
+{
+  "title": "Non-existent Event"
+}
+
+### Test 9: Session ID belongs to a different event than the URL -> Expect 404
+# ses-203 belongs to evt-102, not evt-101
+PATCH {{baseUrl}}/events/evt-101/sessions/ses-203
+Content-Type: application/json
+x-user-id: {{adminId}}
+x-user-role: {{adminRole}}
+
+{
+  "title": "Mismatched Parent Event"
+}
+
+### Bonus Check: Missing session ID -> Expect 404
+PATCH {{baseUrl}}/events/evt-101/sessions/ses-999
+Content-Type: application/json
+x-user-id: {{org1Id}}
+x-user-role: {{orgRole}}
+
+{
+  "title": "Missing Session"
+}
+
+### Bonus Check: Invalid DTO payload (too short title / bad date) -> Expect 400
+PATCH {{baseUrl}}/events/evt-101
+Content-Type: application/json
+x-user-id: {{org1Id}}
+x-user-role: {{orgRole}}
+
+{
+  "title": "A",
+  "eventDate": "not-a-date"
+}
+
+### Bonus Check: STUDENT viewing unpublished event evt-105 -> Expect 404
 GET {{baseUrl}}/events/evt-105
-x-user-id: org-2
-x-user-role: organizer
-
-### 10. Request a missing event -> 404 Not Found
-GET {{baseUrl}}/events/not-real
-
-### 11. Get sessions for an event -> 200 OK with sessions for evt-101
-GET {{baseUrl}}/events/evt-101/sessions
-
-### 12. Get a session under its event -> 200 OK
-GET {{baseUrl}}/events/evt-101/sessions/ses-201
-
-### 13. Request a session that does not belong to the event -> 404 Not Found
-GET {{baseUrl}}/events/evt-101/sessions/ses-203
-
-### 14. Create valid event as organizer org-1 -> 201 Created (ownerId set to org-1)
-POST {{baseUrl}}/events
-Content-Type: application/json
-x-api-key: {{apiKey}}
-x-user-id: org-1
-x-user-role: organizer
-
-{
-  "title": "Intro to Cloud Computing",
-  "description": "A beginner-friendly campus workshop.",
-  "location": "Engineering Block, Room 2",
-  "eventDate": "2026-12-04T09:00:00.000Z",
-  "category": "technology",
-  "isPublished": true
-}
-
-### 15. Attempt to create event as student -> 403 Forbidden
-POST {{baseUrl}}/events
-Content-Type: application/json
-x-api-key: {{apiKey}}
-x-user-id: student-1
-x-user-role: student
-
-{
-  "title": "Student Workshop Attempt",
-  "description": "Students cannot create events.",
-  "location": "Engineering Block, Room 2",
-  "eventDate": "2026-12-04T09:00:00.000Z",
-  "category": "technology",
-  "isPublished": true
-}
-
-### 16. Add session to owned event (evt-101 owned by org-1) as org-1 -> 201 Created
-POST {{baseUrl}}/events/evt-101/sessions
-Content-Type: application/json
-x-api-key: {{apiKey}}
-x-user-id: org-1
-x-user-role: organizer
-
-{
-  "title": "Hands-On Docker Lab",
-  "startsAt": "2026-12-04T13:00:00.000Z",
-  "endsAt": "2026-12-04T14:30:00.000Z",
-  "room": "Engineering Block, Room 2"
-}
-
-### 17. Attempt to add session to another organizer's event (evt-101 owned by org-1) as org-2 -> 403 Forbidden
-POST {{baseUrl}}/events/evt-101/sessions
-Content-Type: application/json
-x-api-key: {{apiKey}}
-x-user-id: org-2
-x-user-role: organizer
-
-{
-  "title": "Unauthorized Session",
-  "startsAt": "2026-12-04T13:00:00.000Z",
-  "endsAt": "2026-12-04T14:30:00.000Z",
-  "room": "Engineering Block, Room 2"
-}
-
-### 18. Add session to any event (evt-101 owned by org-1) as admin -> 201 Created
-POST {{baseUrl}}/events/evt-101/sessions
-Content-Type: application/json
-x-api-key: {{apiKey}}
-x-user-id: admin-1
-x-user-role: admin
-
-{
-  "title": "Admin Keynote Session",
-  "startsAt": "2026-12-04T15:00:00.000Z",
-  "endsAt": "2026-12-04T16:00:00.000Z",
-  "room": "Main Hall"
-}
-
-### 19. Create invalid event (missing title / bad types) -> 400 Bad Request
-POST {{baseUrl}}/events
-Content-Type: application/json
-x-api-key: {{apiKey}}
-x-user-id: org-1
-x-user-role: organizer
-
-{
-  "description": "Missing title should return 400 Bad Request",
-  "location": "Engineering Block, Room 2",
-  "eventDate": "not-a-date",
-  "category": "technology",
-  "isPublished": "not-a-boolean"
-}
-
-### 20. Guard check (invalid API key) -> 401 Unauthorized
-POST {{baseUrl}}/events
-Content-Type: application/json
-x-api-key: wrong-key
-x-user-id: org-1
-x-user-role: organizer
-
-{
-  "title": "Unauthorized Workshop",
-  "description": "Should be blocked without valid API key.",
-  "location": "Hall A",
-  "eventDate": "2026-12-10T10:00:00.000Z",
-  "category": "technology",
-  "isPublished": true
-}
-
-### 21. ParseIntPipe check (invalid numeric input) -> 400 Bad Request
-GET {{baseUrl}}/events/example?page=hello
-
-### 22. ValidationPipe check (invalid DTO body) -> 400 Bad Request
-POST {{baseUrl}}/events
-Content-Type: application/json
-x-api-key: {{apiKey}}
-x-user-id: org-1
-x-user-role: organizer
-
-{
-  "title": "Valid Title Only"
-}
-
-### 23. Stretch: Search, dateFrom/dateTo, and published-only route
-GET {{baseUrl}}/events?search=cloud&dateFrom=2026-11-01T00:00:00.000Z&dateTo=2027-02-01T00:00:00.000Z
-###
-GET {{baseUrl}}/events/published
+x-user-id: {{studentId}}
+x-user-role: {{studentRole}}
