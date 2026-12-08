@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -146,7 +147,7 @@ export class EventsController {
       },
     }),
   )
-  uploadPoster(
+  async uploadPoster(
     @Param("id") id: string,
     @UploadedFile() file: Express.Multer.File | undefined,
     @Req() req: Request,
@@ -203,5 +204,13 @@ export class EventsController {
       body,
       resolveActor(req),
     );
+  }
+
+  @Delete(":id")
+  @UseGuards(RolesGuard)
+  @Roles("ADMIN", "ORGANIZER")
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  async remove(@Param("id") id: string, @Req() req: Request) {
+    return this.eventsService.remove(id, resolveActor(req));
   }
 }

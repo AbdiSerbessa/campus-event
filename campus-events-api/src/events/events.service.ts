@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import * as fs from "node:fs";
+import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { MailService } from "../mail/mail.service.js";
 import { CreateEventDto } from "./dto/create-event.dto.js";
@@ -11,6 +12,7 @@ import { CreateSessionDto } from "./dto/create-session.dto.js";
 import { FindEventsQueryDto } from "./dto/find-events-query.dto.js";
 import { UpdateEventDto } from "./dto/update-event.dto.js";
 import { UpdateSessionDto } from "./dto/update-session.dto.js";
+import { EventsGateway } from "./events.gateway.js";
 import {
   CampusEvent,
   EventSession,
@@ -136,6 +138,7 @@ export class EventsService {
   constructor(
     private readonly eventPolicy: EventPolicy,
     private readonly mailService: MailService,
+    private readonly eventsGateway: EventsGateway,
   ) {
     for (const evt of this.seedEvents) {
       this.eventsStore.set(evt.id, { ...evt });
@@ -332,6 +335,7 @@ export class EventsService {
     };
 
     this.eventsStore.set(id, newEvent);
+    this.eventsGateway.emitEventCreated(newEvent);
     return newEvent;
   }
 
@@ -366,6 +370,7 @@ export class EventsService {
       }
     }
 
+    this.eventsGateway.emitEventUpdated(updatedEvent);
     return updatedEvent;
   }
 
@@ -399,6 +404,7 @@ export class EventsService {
     };
 
     this.sessionsStore.set(id, newSession);
+    this.eventsGateway.emitSessionCreated(eventId, newSession);
     return newSession;
   }
 
@@ -447,31 +453,30 @@ export class EventsService {
     };
 
     this.sessionsStore.set(sessionId, updatedSession);
+    this.eventsGateway.emitSessionUpdated(eventId, updatedSession);
     return updatedSession;
   }
 
-  setPosterFile(
+  async setPosterFile(
     eventId: string,
     fileName: string,
     tempFilePath: string,
     actor: AuthActor,
-  ): { id: string; posterFile: string } {
+  ): Promise<{ id: string; posterFile: string }> {
     const event = this.getEventOrThrowNotFound(eventId);
 
     if (!this.eventPolicy.canManage(actor, event)) {
-      if (tempFilePath && fs.existsSync(tempFilePath)) {
-        fs.unlinkSync(tempFilePath);
+      if (tempFilePath) {
+        await removePosterFileIfExists(
+          path.dirname(tempFilePath),
+          path.basename(tempFilePath),
+        );
       }
       throw new NotFoundException(`Event with id "${eventId}" not found`);
     }
 
+    const previousPoster = event.posterFile;
     const uploadsDir = path.resolve(process.cwd(), "uploads");
-    if (event.posterFile) {
-      const oldPath = path.join(uploadsDir, path.basename(event.posterFile));
-      if (fs.existsSync(oldPath)) {
-        fs.unlinkSync(oldPath);
-      }
-    }
 
     const updatedEvent: CampusEvent = {
       ...event,
@@ -479,10 +484,35 @@ export class EventsService {
     };
     this.eventsStore.set(eventId, updatedEvent);
 
+    await removePosterFileIfExists(uploadsDir, previousPoster);
+
     return {
       id: updatedEvent.id,
       posterFile: fileName,
     };
+  }
+
+  async remove(
+    id: string,
+    actor: AuthActor,
+  ): Promise<{ deleted: true; id: string }> {
+    const event = this.getEventOrThrowNotFound(id);
+    this.assertCanManageOrNotFound(actor, event);
+
+    const existingPoster = event.posterFile;
+    const uploadsDir = path.resolve(process.cwd(), "uploads");
+
+    this.eventsStore.delete(id);
+    for (const [sessionId, session] of this.sessionsStore.entries()) {
+      if (session.eventId === id) {
+        this.sessionsStore.delete(sessionId);
+      }
+    }
+
+    await removePosterFileIfExists(uploadsDir, existingPoster);
+
+    this.eventsGateway.emitEventDeleted({ id });
+    return { deleted: true, id };
   }
 
   getPosterPath(eventId: string, actor: AuthActor): string {
@@ -499,5 +529,24 @@ export class EventsService {
       throw new NotFoundException(`Poster file not found on disk`);
     }
     return fullPath;
+  }
+}
+
+export async function removePosterFileIfExists(
+  uploadsDir: string,
+  posterFile?: string | null,
+): Promise<void> {
+  if (!posterFile) return;
+
+  const safeName = path.basename(posterFile);
+  const fullPath = path.join(uploadsDir, safeName);
+
+  try {
+    await fsp.unlink(fullPath);
+  } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code !== "ENOENT") {
+      throw err;
+    }
   }
 }

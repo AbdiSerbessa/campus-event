@@ -8,7 +8,7 @@ import {
 } from "@/services/eventService";
 import ErrorMessage from "@/components/ErrorMessage";
 import EventFilters from "@/components/EventFilters";
-import EventsExplorer from "@/components/EventsExplorer";
+import LiveEventsExplorer from "@/components/LiveEventsExplorer";
 import Pagination from "@/components/Pagination";
 
 async function getServerActor(): Promise<ServerActor | undefined> {
@@ -19,13 +19,12 @@ async function getServerActor(): Promise<ServerActor | undefined> {
   try {
     const parsed = JSON.parse(decodeURIComponent(raw)) as Partial<ServerActor>;
     if (
-  typeof parsed.userId === "string" &&
-  parsed.userId.trim() !== "" &&
-  (parsed.role === "STUDENT" ||
-    parsed.role === "ORGANIZER" ||
-    parsed.role === "ADMIN")
-)
- {
+      typeof parsed.userId === "string" &&
+      parsed.userId.trim() !== "" &&
+      (parsed.role === "STUDENT" ||
+        parsed.role === "ORGANIZER" ||
+        parsed.role === "ADMIN")
+    ) {
       return { userId: parsed.userId, role: parsed.role };
     }
     return undefined;
@@ -81,7 +80,7 @@ export default async function EventsPage({
         />
       ) : (
         <>
-          <EventsExplorer events={data.items} />
+          <LiveEventsExplorer initialEvents={data.items} />
           <Pagination
             page={data.page}
             totalPages={data.totalPages}

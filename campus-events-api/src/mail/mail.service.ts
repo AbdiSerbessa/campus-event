@@ -1,4 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import * as nodemailer from "nodemailer";
 
 function escapeHtml(value: string): string {
@@ -16,14 +17,15 @@ export class MailService {
   private readonly transporter: nodemailer.Transporter;
   private readonly fromAddress: string;
 
-  constructor() {
-    const host = process.env.SMTP_HOST ?? "localhost";
-    const port = Number(process.env.SMTP_PORT ?? "1025");
-    const user = process.env.SMTP_USER;
-    const pass = process.env.SMTP_PASS;
+  constructor(private readonly configService: ConfigService) {
+    const host = this.configService.get<string>("SMTP_HOST") ?? "localhost";
+    const port = Number(this.configService.get<string>("SMTP_PORT") ?? "1025");
+    const user = this.configService.get<string>("SMTP_USER");
+    const pass = this.configService.get<string>("SMTP_PASS");
 
     this.fromAddress =
-      process.env.SMTP_FROM ?? "no-reply@campus-events.local";
+      this.configService.get<string>("SMTP_FROM") ??
+      "no-reply@campus-events.local";
 
     this.transporter = nodemailer.createTransport({
       host,

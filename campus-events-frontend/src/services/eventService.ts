@@ -372,3 +372,35 @@ export async function uploadEventPoster(
 
   return (await response.json()) as { id: string; posterFile: string };
 }
+
+export async function deleteEvent(
+  eventId: string,
+): Promise<{ deleted: true; id: string }> {
+  const headers = buildHeaders("DELETE");
+
+  let response: Response;
+  try {
+    response = await fetch(
+      `${API_URL}/events/${encodeURIComponent(eventId)}`,
+      {
+        method: "DELETE",
+        cache: "no-store",
+        headers,
+      },
+    );
+  } catch {
+    throw new ApiError(
+      "Cannot reach the Campus Events API. Check that the backend is running and that NEXT_PUBLIC_API_BASE_URL is correct.",
+      0,
+    );
+  }
+
+  if (!response.ok) {
+    throw new ApiError(
+      await readErrorMessage(response, "Failed to delete event"),
+      response.status,
+    );
+  }
+
+  return (await response.json()) as { deleted: true; id: string };
+}
